@@ -1411,6 +1411,16 @@ public class BlackBerryImeService extends InputMethodService implements BlackBer
             if (!atUndo && !lateUpdate) clearUndo();
         }
 
+        // If the app changed the text under a Bangla composing word, drop the stale buffer.
+        if (banglaComposer != null && banglaComposer.isComposing()) {
+            InputConnection ic = getCurrentInputConnection();
+            CharSequence before = textBefore(ic, banglaComposer.composingLength());
+            String rendered = banglaComposer.lastRendered();
+            if (before == null || !rendered.equals(before.toString())) {
+                composer().reset();
+            }
+        }
+
         // A tap elsewhere in the text ends the Bangla word being composed.
         // A callback carrying the previous (longer) composing range must not end a word mid-typing.
         if (banglaComposer != null && banglaComposer.isComposing() && candidatesStart >= 0 && candidatesEnd >= 0
@@ -2558,9 +2568,16 @@ public class BlackBerryImeService extends InputMethodService implements BlackBer
                 // refreshing predictions for no reason on every repeat tick.
                 deleted = false;
             } else {
-                // In Bangla mode delete a whole visual cluster, so a conjunct is never shattered
-                // into a base letter plus a dangling hasanta. Other languages keep the old path.
-                int len = (keyboardView != null && keyboardView.isBangla())
+                // In Bangla mode delete a whole Bengali visual cluster, so a conjunct is never
+                // shattered into a base letter plus a dangling hasanta. Non-Bengali characters
+                // (emoji, flags, etc.) keep grapheme deletion.
+                CharSequence prev = textBefore(ic, 2);
+                boolean bengaliBefore = prev != null && prev.length() > 0;
+                if (bengaliBefore) {
+                    int cp = Character.codePointBefore(prev, prev.length());
+                    bengaliBefore = cp >= 0x0980 && cp <= 0x09FF;
+                }
+                int len = (keyboardView != null && keyboardView.isBangla() && bengaliBefore)
                         ? Math.max(1, BanglaClusterBackspace.deleteLength(textBefore(ic, 32)))
                         : lastGraphemeLength(ic);
                 if (held && undoAllowed()) {
@@ -2625,6 +2642,7 @@ public class BlackBerryImeService extends InputMethodService implements BlackBer
     public boolean onSwipeLeftDeleteWord() {
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) return false;
+        composer().reset();
 
         android.view.inputmethod.ExtractedTextRequest selReq = new android.view.inputmethod.ExtractedTextRequest();
         android.view.inputmethod.ExtractedText selEt = ic.getExtractedText(selReq, 0);
